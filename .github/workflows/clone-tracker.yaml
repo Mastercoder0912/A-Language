@@ -2,7 +2,7 @@ name: Track Repository Clones
 
 on:
   schedule:
-    - cron: "17 6 * * *" # Runs daily at 06:17 UTC
+    - cron: "17 6 * * *"
   workflow_dispatch:
 
 permissions:
@@ -19,22 +19,41 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: true
+        uses: actions/checkout@v5
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
-
-      - name: Record clone statistics
+      - name: Fetch clone statistics
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
           mkdir -p data
-          python3 scripts/clone_tracker.py
+
+          RESPONSE=$(curl --fail-with-body -sS \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/$GH_REPO/traffic/clones")
+
+          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          if [ ! -f data/clone-stats.json ]; then
+            echo '{"snapshots":[]}' > data/clone-stats.json
+          fi
+
+          jq \
+            --arg repository "$GH_REPO" \
+            --arg timestamp "$TIMESTAMP" \
+            --argjson traffic "$RESPONSE" \
+            '
+            .repository = $repository |
+            .snapshots = ((.snapshots // []) + [{
+              "timestamp": $timestamp,
+              "total_clones": $traffic.count,
+              "unique_cloners": $traffic.uniques,
+              "daily": $traffic.clones
+            }])
+            ' data/clone-stats.json > data/clone-stats.tmp
+
+          mv data/clone-stats.tmp data/clone-stats.json
 
       - name: Commit statistics
         run: |
@@ -47,5 +66,5 @@ jobs:
             git commit -m "Update clone statistics"
             git push
           else
-            echo "Clone statistics have not changed."
+            echo "No changes to clone statistics."
           fi
