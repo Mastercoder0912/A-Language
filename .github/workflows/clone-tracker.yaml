@@ -2,31 +2,50 @@ name: Track Repository Clones
 
 on:
   schedule:
-    - cron: "17 6 * * *"
+    - cron: "17 6 * * *" # Runs daily at 06:17 UTC
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: clone-tracker
+  cancel-in-progress: false
+
 jobs:
   track:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: true
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
 
       - name: Record clone statistics
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: python3 scripts/clone_tracker.py
+        run: |
+          mkdir -p data
+          python3 scripts/clone_tracker.py
 
       - name: Commit statistics
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
           git add data/clone-stats.json
-          git diff --cached --quiet || (
-            git commit -m "Update clone statistics" &&
+
+          if ! git diff --cached --quiet; then
+            git commit -m "Update clone statistics"
             git push
-          )
+          else
+            echo "Clone statistics have not changed."
+          fi
